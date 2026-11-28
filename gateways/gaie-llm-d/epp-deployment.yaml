@@ -1,0 +1,170 @@
+# llm-d Endpoint Picker (EPP) Deployment, RBAC, Scorer Config, and ext-proc Service
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: llm-d-epp
+  namespace: serving
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: llm-d-epp-reader
+  namespace: serving
+rules:
+  - apiGroups: ["inference.networking.k8s.io"]
+    resources: ["inferencepools"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: llm-d-epp-reader-binding
+  namespace: serving
+subjects:
+  - kind: ServiceAccount
+    name: llm-d-epp
+    namespace: serving
+roleRef:
+  kind: Role
+  name: llm-d-epp-reader
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: llm-d-epp-config
+  namespace: serving
+data:
+  epp-config.yaml: |
+    apiVersion: llm-d.ai/v1
+    kind: EndpointPickerConfig
+    plugins:
+      - name: prefix-cache-scorer
+        type: prefix-cache-scorer
+      - name: kv-cache-scorer
+        type: kv-cache-utilization-scorer
+      - name: queue-scorer
+        type: queue-scorer
+      - name: max-score-picker
+        type: max-score-picker
+    schedulingProfiles:
+      - name: default
+        plugins:
+          - pluginRef: prefix-cache-scorer
+            weight: 3
+          - pluginRef: kv-cache-scorer
+            weight: 2
+          - pluginRef: queue-scorer
+            weight: 2
+          - pluginRef: max-score-picker
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: llm-d-epp
+  namespace: serving
+  labels:
+    app: llm-d-epp
+    app.kubernetes.io/name: llm-d-epp
+    app.kubernetes.io/component: inference-router
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: llm-d-epp
+  template:
+    metadata:
+      labels:
+        app: llm-d-epp
+        app.kubernetes.io/name: llm-d-epp
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: llm-d-epp
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: epp
+          image: ghcr.io/llm-d/llm-d-inference-scheduler:v0.8.0
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
+          args:
+            - --pool-name=vllm-llama3-pool
+            - --pool-namespace=serving
+            - --grpc-port=9002
+            - --grpc-health-port=9003
+            - --metrics-port=9090
+            - --config-file=/config/epp-config.yaml
+          ports:
+            - name: grpc
+              containerPort: 9002
+              protocol: TCP
+            - name: health
+              containerPort: 9003
+              protocol: TCP
+            - name: metrics
+              containerPort: 9090
+              protocol: TCP
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "512Mi"
+            limits:
+              cpu: "1"
+              memory: "1Gi"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 9003
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 9003
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          volumeMounts:
+            - name: config-volume
+              mountPath: /config
+      volumes:
+        - name: config-volume
+          configMap:
+            name: llm-d-epp-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: llm-d-epp
+  namespace: serving
+  labels:
+    app: llm-d-epp
+    app.kubernetes.io/name: llm-d-epp
+spec:
+  type: ClusterIP
+  ports:
+    - name: grpc
+      port: 9002
+      targetPort: 9002
+      appProtocol: http2
+      protocol: TCP
+    - name: metrics
+      port: 9090
+      targetPort: 9090
+      protocol: TCP
+  selector:
+    app: llm-d-epp

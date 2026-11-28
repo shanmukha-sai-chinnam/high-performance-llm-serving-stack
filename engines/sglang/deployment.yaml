@@ -1,0 +1,129 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sglang-engine
+  namespace: serving
+  labels:
+    app.kubernetes.io/name: sglang-engine
+    engine: sglang
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sglang-engine
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sglang-engine
+        engine: sglang
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "30000"
+        prometheus.io/path: "/metrics"
+    spec:
+      priorityClassName: inference-critical
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      tolerations:
+        - key: "nvidia.com/gpu"
+          operator: "Exists"
+          effect: "NoSchedule"
+      containers:
+        - name: sglang
+          image: lmsysorg/sglang:v0.5.9-cu130-runtime
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
+          command:
+            - "python3"
+            - "-m"
+            - "sglang.launch_server"
+          args:
+            - "--model-path"
+            - "meta-llama/Llama-3.1-8B-Instruct"
+            - "--host"
+            - "0.0.0.0"
+            - "--port"
+            - "30000"
+            - "--tp"
+            - "1"
+            - "--quantization"
+            - "fp8"
+            - "--kv-cache-dtype"
+            - "fp8_e4m3"
+            - "--mem-fraction-static"
+            - "0.88"
+            - "--schedule-policy"
+            - "lpm" # Longest-Prefix-Match scheduling maximizes RadixAttention KV reuse
+            - "--chunked-prefill-size"
+            - "4096"
+            - "--enable-hierarchical-cache"
+            - "--hicache-ratio"
+            - "0.5"
+            - "--hicache-storage-backend"
+            - "file"
+            - "--grammar-backend"
+            - "xgrammar"
+            - "--enable-metrics"
+          ports:
+            - name: http
+              containerPort: 30000
+          volumeMounts:
+            - name: shm
+              mountPath: /dev/shm
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              nvidia.com/gpu: "1"
+              memory: "16Gi"
+              cpu: "4"
+            limits:
+              nvidia.com/gpu: "1"
+              memory: "32Gi"
+              cpu: "8"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 30000
+            initialDelaySeconds: 45
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 30000
+            initialDelaySeconds: 90
+            periodSeconds: 15
+      volumes:
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: "8Gi"
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sglang-engine
+  namespace: serving
+  labels:
+    app.kubernetes.io/name: sglang-engine
+    engine: sglang
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 30000
+      targetPort: 30000
+  selector:
+    app.kubernetes.io/name: sglang-engine

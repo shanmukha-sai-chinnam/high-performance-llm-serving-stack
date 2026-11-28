@@ -1,0 +1,41 @@
+# Kubernetes Gateway API Inference Extension (GAIE v1 GA) + llm-d Endpoint Picker (EPP)
+# Replaces round-robin load balancing with KV-cache prefix-aware and queue-depth routing via Envoy ext-proc.
+apiVersion: inference.networking.k8s.io/v1
+kind: InferencePool
+metadata:
+  name: vllm-llama3-pool
+  namespace: serving
+spec:
+  selector:
+    matchLabels:
+      app: vllm-engine
+  targetPorts:
+    - number: 8000
+      appProtocol: http
+  endpointPickerRef:
+    group: ""
+    kind: Service
+    name: llm-d-epp
+    port:
+      number: 9002
+    failureMode: FailClose
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: llm-d-inference-route
+  namespace: serving
+spec:
+  parentRefs:
+    - name: ai-inference-gateway
+      namespace: gateway-system
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /v1/chat/completions
+      backendRefs:
+        - group: inference.networking.k8s.io
+          kind: InferencePool
+          name: vllm-llama3-pool
+          weight: 100

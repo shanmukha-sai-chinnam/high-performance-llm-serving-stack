@@ -1,0 +1,32 @@
+# Quantization Strategy Comparison for High-Throughput Serving
+strategies:
+  nvfp4:
+    name: "NVFP4 (Blackwell Microscaled FP4)"
+    target_hardware: "Blackwell (B200, GB200, SM100)"
+    memory_reduction: "73% relative to FP16 (~0.53 bytes/param incl. E4M3 block scales)"
+    throughput_gain: "2.8x - 3.6x speedup via 2nd-Gen Transformer Engine FP4 Tensor Cores"
+    perplexity_impact: "<0.15 perplexity shift with ModelOpt calibration"
+    vllm_flag: "--quantization modelopt_fp4"
+
+  fp8:
+    name: "FP8 (E4M3 / E5M2)"
+    target_hardware: "Ada Lovelace (RTX 4090), Hopper (H100), Blackwell"
+    memory_reduction: "50% relative to FP16"
+    throughput_gain: "1.8x - 2.5x speedup via FP8 Tensor Cores"
+    perplexity_impact: "<0.05 perplexity shift across standard benchmarks"
+    vllm_flag: "--quantization fp8"
+
+  awq:
+    name: "Activation-aware Weight Quantization (AWQ 4-bit)"
+    target_hardware: "Ampere (A100, RTX 3090), Turing (T4), Ada"
+    memory_reduction: "70% relative to FP16"
+    throughput_gain: "1.5x - 2.2x speedup on memory-bandwidth bound generation phase"
+    perplexity_impact: "Preserves salient weight channels protecting outlier activations"
+    vllm_flag: "--quantization awq"
+
+  gptq:
+    name: "GPTQ (Generalized Post-Training Quantization 4-bit)"
+    target_hardware: "Ampere, Ada, Hopper"
+    memory_reduction: "70% relative to FP16"
+    throughput_gain: "Optimal for high concurrency batching"
+    vllm_flag: "--quantization gptq"

@@ -1,0 +1,111 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vllm-multilora-engine
+  namespace: serving
+  labels:
+    app.kubernetes.io/name: vllm-multilora-engine
+    engine: vllm
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vllm-multilora-engine
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: vllm-multilora-engine
+        engine: vllm
+    spec:
+      priorityClassName: inference-critical
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      tolerations:
+        - key: "nvidia.com/gpu"
+          operator: "Exists"
+          effect: "NoSchedule"
+      containers:
+        - name: vllm
+          image: vllm/vllm-openai:v0.15.0
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
+          args:
+            - "--model"
+            - "meta-llama/Llama-3.1-8B-Instruct"
+            - "--quantization"
+            - "fp8"
+            - "--kv-cache-dtype"
+            - "fp8"
+            - "--enable-lora"
+            - "--max-loras"
+            - "16"
+            - "--max-lora-rank"
+            - "64"
+            - "--max-cpu-loras"
+            - "32"
+            - "--lora-modules"
+            - "risk-controls=/models/adapters/risk-controls"
+            - "sql-analytics=/models/adapters/sql-analytics"
+            - "--enable-prefix-caching"
+            - "--port"
+            - "8000"
+            - "--no-enable-log-requests"
+          env:
+            - name: VLLM_USE_V1
+              value: "1"
+            - name: VLLM_USE_V2_MODEL_RUNNER
+              value: "1"
+          ports:
+            - name: http
+              containerPort: 8000
+          volumeMounts:
+            - name: shm
+              mountPath: /dev/shm
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              nvidia.com/gpu: "1"
+              memory: "16Gi"
+              cpu: "4"
+            limits:
+              nvidia.com/gpu: "1"
+              memory: "32Gi"
+              cpu: "8"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 45
+            periodSeconds: 10
+      volumes:
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: "8Gi"
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vllm-multilora-engine
+  namespace: serving
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+  selector:
+    app.kubernetes.io/name: vllm-multilora-engine

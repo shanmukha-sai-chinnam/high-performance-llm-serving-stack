@@ -1,0 +1,194 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vllm-mock-engine
+  namespace: serving
+  labels:
+    app.kubernetes.io/name: vllm-engine
+    app.kubernetes.io/component: inference
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vllm-engine
+  template:
+    metadata:
+      labels:
+        app: vllm-engine
+        app.kubernetes.io/name: vllm-engine
+        engine: vllm
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: "/metrics"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mock-vllm
+          image: python:3.11-slim
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: HOME
+              value: /tmp
+            - name: PYTHONUSERBASE
+              value: /app/pyuser
+            - name: PATH
+              value: /app/pyuser/bin:/usr/local/bin:/usr/bin:/bin
+          command:
+            - "sh"
+            - "-c"
+            - |
+              pip install --user --no-cache-dir fastapi uvicorn prometheus_client
+              cat << 'EOF' > /app/server.py
+              import asyncio, json, os, time
+              from fastapi import FastAPI, Request
+              from fastapi.responses import JSONResponse, StreamingResponse
+              from prometheus_client import Counter, Gauge, Histogram, generate_latest, CONTENT_TYPE_LATEST
+
+              app = FastAPI()
+
+              # Authentic vLLM V1 Prometheus metrics
+              NUM_RUNNING = Gauge("vllm:num_requests_running", "Number of running requests")
+              NUM_WAITING = Gauge("vllm:num_requests_waiting", "Number of waiting requests in iteration queue")
+              KV_CACHE_USAGE = Gauge("vllm:kv_cache_usage_perc", "GPU KV cache usage ratio (0.0 - 1.0)")
+              TTFT_HIST = Histogram(
+                  "vllm:time_to_first_token_seconds",
+                  "Histogram of Time-To-First-Token in seconds",
+                  buckets=(0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5),
+              )
+              REQUEST_COUNTER = Counter("vllm:request_success_total", "Total successful requests")
+
+              NUM_RUNNING.set(0)
+              NUM_WAITING.set(0)
+              KV_CACHE_USAGE.set(0.12)
+
+              def _sync_scheduler_gauges():
+                  running = NUM_RUNNING._value.get()
+                  NUM_WAITING.set(max(0, running - 4))
+                  KV_CACHE_USAGE.set(min(0.95, 0.15 + (running * 0.08)))
+
+              @app.get("/health")
+              def health():
+                  return {"status": "ok"}
+
+              @app.get("/metrics")
+              def metrics():
+                  return StreamingResponse(iter([generate_latest()]), media_type=CONTENT_TYPE_LATEST)
+
+              @app.post("/v1/chat/completions")
+              async def chat_completions(req: Request):
+                  body = await req.json()
+                  stream = body.get("stream", False)
+                  model = body.get("model", "llama-3.1-8b-instruct")
+                  ttft_sec = 0.045
+
+                  if not stream:
+                      NUM_RUNNING.inc()
+                      _sync_scheduler_gauges()
+                      try:
+                          # Simulate Time-To-First-Token (TTFT) latency: 35ms - 75ms
+                          await asyncio.sleep(ttft_sec)
+                          TTFT_HIST.observe(ttft_sec)
+                          # Simulate generation of 50 tokens at 12ms/token (TPOT)
+                          await asyncio.sleep(0.15)
+                          REQUEST_COUNTER.inc()
+                          return JSONResponse({
+                              "id": f"chatcmpl-mock-{int(time.time()*1000)}",
+                              "object": "chat.completion",
+                              "created": int(time.time()),
+                              "model": model,
+                              "choices": [{
+                                  "index": 0,
+                                  "message": {"role": "assistant", "content": "Simulated high-throughput LLM response."},
+                                  "finish_reason": "stop"
+                              }],
+                              "usage": {"prompt_tokens": 18, "completion_tokens": 50, "total_tokens": 68}
+                          })
+                      finally:
+                          NUM_RUNNING.dec()
+                          _sync_scheduler_gauges()
+
+                  async def event_generator():
+                      NUM_RUNNING.inc()
+                      _sync_scheduler_gauges()
+                      try:
+                          await asyncio.sleep(ttft_sec)
+                          TTFT_HIST.observe(ttft_sec)
+                          chunks = ["Simulated ", "high-throughput ", "low-latency ", "token ", "stream ", "response."]
+                          for chunk in chunks:
+                              await asyncio.sleep(0.02)  # 20ms Time-Per-Output-Token
+                              payload = {
+                                  "id": f"chatcmpl-mock-{int(time.time()*1000)}",
+                                  "object": "chat.completion.chunk",
+                                  "created": int(time.time()),
+                                  "model": model,
+                                  "choices": [{"index": 0, "delta": {"content": chunk}, "finish_reason": None}]
+                              }
+                              yield f"data: {json.dumps(payload)}\n\n"
+                          yield "data: [DONE]\n\n"
+                          REQUEST_COUNTER.inc()
+                      finally:
+                          NUM_RUNNING.dec()
+                          _sync_scheduler_gauges()
+
+                  return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+              if __name__ == "__main__":
+                  import uvicorn
+                  uvicorn.run(app, host="0.0.0.0", port=8000)
+              EOF
+              python3 /app/server.py
+          ports:
+            - name: http
+              containerPort: 8000
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "256Mi"
+            limits:
+              cpu: "1000m"
+              memory: "512Mi"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          volumeMounts:
+            - name: app-workdir
+              mountPath: /app
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: app-workdir
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vllm-engine
+  namespace: serving
+  labels:
+    app.kubernetes.io/name: vllm-engine
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+  selector:
+    app.kubernetes.io/name: vllm-engine

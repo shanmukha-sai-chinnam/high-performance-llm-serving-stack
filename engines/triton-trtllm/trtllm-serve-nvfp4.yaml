@@ -1,0 +1,109 @@
+# TensorRT-LLM PyTorch-Native Serving (trtllm-serve) with Blackwell NVFP4 + NIXL
+# Eliminates ahead-of-time trtllm-build compilation for supported architectures.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trtllm-serve-nvfp4
+  namespace: serving
+  labels:
+    app.kubernetes.io/name: trtllm-serve-nvfp4
+    engine: trtllm-serve
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: trtllm-serve-nvfp4
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: trtllm-serve-nvfp4
+        engine: trtllm-serve
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: "/metrics"
+    spec:
+      priorityClassName: inference-critical
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      tolerations:
+        - key: "nvidia.com/gpu"
+          operator: "Exists"
+          effect: "NoSchedule"
+      nodeSelector:
+        nvidia.com/gpu.family: blackwell
+      containers:
+        - name: trtllm-serve
+          image: nvcr.io/nvidia/tritonserver:25.12-trtllm-python-py3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
+          command:
+            - "trtllm-serve"
+          args:
+            - "nvidia/Llama-3.3-70B-Instruct-NVFP4"
+            - "--host"
+            - "0.0.0.0"
+            - "--port"
+            - "8000"
+            - "--backend"
+            - "pytorch"
+            - "--tp_size"
+            - "1"
+            - "--kv_cache_free_gpu_memory_fraction"
+            - "0.90"
+            - "--max_batch_size"
+            - "128"
+          ports:
+            - name: http
+              containerPort: 8000
+          volumeMounts:
+            - name: shm
+              mountPath: /dev/shm
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              nvidia.com/gpu: "1"
+              memory: "64Gi"
+              cpu: "8"
+            limits:
+              nvidia.com/gpu: "1"
+              memory: "128Gi"
+              cpu: "16"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 60
+            periodSeconds: 10
+      volumes:
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: "16Gi"
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: trtllm-serve-nvfp4
+  namespace: serving
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+  selector:
+    app.kubernetes.io/name: trtllm-serve-nvfp4

@@ -1,0 +1,137 @@
+# NVIDIA Dynamo Disaggregated Prefill/Decode Graph Deployment with vLLM + NIXL RDMA
+# Reconciled by the NVIDIA Dynamo Kubernetes Operator (nvidia.com/v1beta1).
+apiVersion: nvidia.com/v1beta1
+kind: DynamoGraphDeployment
+metadata:
+  name: dynamo-vllm-llama70b-disagg
+  namespace: serving
+  labels:
+    app.kubernetes.io/name: dynamo-vllm-disagg
+    engine: vllm
+spec:
+  backendFramework: vllm
+  components:
+    - name: frontend
+      type: frontend
+      replicas: 2
+      podTemplate:
+        spec:
+          containers:
+            - name: main
+              image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.6.0
+              imagePullPolicy: IfNotPresent
+              env:
+                - name: DYN_ROUTER_MODE
+                  value: "kv"
+              ports:
+                - containerPort: 8000
+                  name: http
+
+    - name: prefill
+      type: prefill
+      replicas: 2
+      podTemplate:
+        spec:
+          tolerations:
+            - key: "nvidia.com/gpu"
+              operator: "Exists"
+              effect: "NoSchedule"
+          containers:
+            - name: main
+              image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.6.0
+              imagePullPolicy: IfNotPresent
+              command: ["python3"]
+              args:
+                - "-m"
+                - "dynamo.vllm"
+                - "--model"
+                - "meta-llama/Llama-3.1-70B-Instruct"
+                - "--tensor-parallel-size"
+                - "4"
+                - "--quantization"
+                - "fp8"
+                - "--kv-cache-dtype"
+                - "fp8"
+                - "--enable-chunked-prefill"
+                - "--max-num-batched-tokens"
+                - "8192"
+                - "--disaggregation-mode"
+                - "prefill"
+                - "--kv-transfer-config"
+                - '{"kv_connector":"NixlConnector","kv_role":"kv_producer"}'
+              env:
+                - name: VLLM_USE_V1
+                  value: "1"
+                - name: UCX_TLS
+                  value: "rc_x,cuda_copy,cuda_ipc"
+              volumeMounts:
+                - name: shm
+                  mountPath: /dev/shm
+              resources:
+                requests:
+                  nvidia.com/gpu: "4"
+                  rdma/efa: "1"
+                  memory: "128Gi"
+                limits:
+                  nvidia.com/gpu: "4"
+                  rdma/efa: "1"
+                  memory: "256Gi"
+          volumes:
+            - name: shm
+              emptyDir:
+                medium: Memory
+                sizeLimit: "16Gi"
+
+    - name: decode
+      type: decode
+      replicas: 4
+      podTemplate:
+        spec:
+          tolerations:
+            - key: "nvidia.com/gpu"
+              operator: "Exists"
+              effect: "NoSchedule"
+          containers:
+            - name: main
+              image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.6.0
+              imagePullPolicy: IfNotPresent
+              command: ["python3"]
+              args:
+                - "-m"
+                - "dynamo.vllm"
+                - "--model"
+                - "meta-llama/Llama-3.1-70B-Instruct"
+                - "--tensor-parallel-size"
+                - "4"
+                - "--quantization"
+                - "fp8"
+                - "--kv-cache-dtype"
+                - "fp8"
+                - "--max-num-seqs"
+                - "160"
+                - "--disaggregation-mode"
+                - "decode"
+                - "--kv-transfer-config"
+                - '{"kv_connector":"NixlConnector","kv_role":"kv_consumer"}'
+              env:
+                - name: VLLM_USE_V1
+                  value: "1"
+                - name: UCX_TLS
+                  value: "rc_x,cuda_copy,cuda_ipc"
+              volumeMounts:
+                - name: shm
+                  mountPath: /dev/shm
+              resources:
+                requests:
+                  nvidia.com/gpu: "4"
+                  rdma/efa: "1"
+                  memory: "128Gi"
+                limits:
+                  nvidia.com/gpu: "4"
+                  rdma/efa: "1"
+                  memory: "256Gi"
+          volumes:
+            - name: shm
+              emptyDir:
+                medium: Memory
+                sizeLimit: "16Gi"

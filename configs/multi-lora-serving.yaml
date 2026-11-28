@@ -1,0 +1,17 @@
+# Multi-LoRA Adapter Multiplexing Configuration (S-LoRA / Punica Kernels)
+# Serves up to 16 active LoRA adapters per base model replica without duplicating
+# 16 GiB+ base transformer weights across separate pods.
+multi_lora:
+  base_model: "meta-llama/Llama-3.1-8B-Instruct"
+  enable_lora: true
+  max_loras: 16
+  max_lora_rank: 64
+  max_cpu_loras: 32
+  lora_extra_vocab_size: 256
+  registered_adapters:
+    - name: "risk-controls-v1"
+      s3_uri: "s3://model-registry/llama-3.1-8b/risk-controls/v1.1.0"
+      rank: 16
+    - name: "sql-analytics-v2"
+      s3_uri: "s3://model-registry/llama-3.1-8b/sql-analytics/v2.0.0"
+      rank: 32

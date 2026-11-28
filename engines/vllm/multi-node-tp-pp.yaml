@@ -1,0 +1,90 @@
+# Multi-node 70B LLM serving via LeaderWorkerSet (TP=8 intra-node NVLink, PP=2 inter-node)
+apiVersion: leaderworkerset.x-k8s.io/v1
+kind: LeaderWorkerSet
+metadata:
+  name: vllm-llama-70b-multinode
+  namespace: serving
+spec:
+  replicas: 1
+  leaderWorkerTemplate:
+    size: 2
+    restartPolicy: RecreateGroupOnPodRestart
+    leaderTemplate:
+      metadata:
+        labels:
+          app.kubernetes.io/name: vllm-llama-70b
+          role: leader
+      spec:
+        tolerations:
+          - key: "nvidia.com/gpu"
+            operator: "Exists"
+            effect: "NoSchedule"
+        containers:
+          - name: vllm-leader
+            image: vllm/vllm-openai:v0.15.0
+            env:
+              - name: VLLM_USE_V1
+                value: "1"
+              - name: VLLM_USE_V2_MODEL_RUNNER
+                value: "1"
+              - name: NCCL_IB_DISABLE
+                value: "0"
+            command:
+              - "sh"
+              - "-c"
+              - |
+                ray start --head --port=6379 --disable-usage-stats
+                vllm serve meta-llama/Llama-3.1-70B-Instruct \
+                  --tensor-parallel-size 8 \
+                  --pipeline-parallel-size 2 \
+                  --distributed-executor-backend ray \
+                  --quantization fp8 \
+                  --kv-cache-dtype fp8 \
+                  --enable-chunked-prefill \
+                  --enable-prefix-caching \
+                  --gpu-memory-utilization 0.92 \
+                  --no-enable-log-requests \
+                  --port 8000
+            ports:
+              - containerPort: 8000
+              - containerPort: 6379
+            resources:
+              limits:
+                nvidia.com/gpu: "8"
+                memory: "512Gi"
+                cpu: "64"
+            volumeMounts:
+              - name: shm
+                mountPath: /dev/shm
+        volumes:
+          - name: shm
+            emptyDir:
+              medium: Memory
+              sizeLimit: "64Gi"
+    workerTemplate:
+      spec:
+        tolerations:
+          - key: "nvidia.com/gpu"
+            operator: "Exists"
+            effect: "NoSchedule"
+        containers:
+          - name: vllm-worker
+            image: vllm/vllm-openai:v0.15.0
+            command:
+              - "sh"
+              - "-c"
+              - |
+                ray start --address=$(LWS_LEADER_ADDRESS):6379 --block --disable-usage-stats
+            resources:
+              limits:
+                nvidia.com/gpu: "8"
+                memory: "512Gi"
+                cpu: "64"
+            volumeMounts:
+              - name: shm
+                mountPath: /dev/shm
+        volumes:
+          - name: shm
+            emptyDir:
+              medium: Memory
+              sizeLimit: "64Gi"

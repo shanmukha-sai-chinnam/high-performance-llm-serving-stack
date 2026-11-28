@@ -1,0 +1,25 @@
+apiVersion: aigateway.envoyproxy.io/v1alpha1
+kind: AIServiceBackend
+metadata:
+  name: vllm-ai-backend
+  namespace: serving
+spec:
+  schema:
+    name: OpenAI
+  backendRef:
+    name: vllm-engine
+    kind: Service
+    port: 8000
+---
+apiVersion: aigateway.envoyproxy.io/v1alpha1
+kind: AIServiceBackend
+metadata:
+  name: sglang-ai-backend
+  namespace: serving
+spec:
+  schema:
+    name: OpenAI
+  backendRef:
+    name: sglang-engine
+    kind: Service
+    port: 30000

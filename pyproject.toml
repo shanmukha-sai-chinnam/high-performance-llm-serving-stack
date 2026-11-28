@@ -1,0 +1,26 @@
+[project]
+name = "high-performance-llm-serving-stack"
+version = "0.1.0"
+description = "Benchmarked LLM serving infrastructure with vLLM, SGLang, Triton/TRT-LLM, LiteLLM, Envoy AI Gateway, Semantic Caching, and KEDA autoscaling."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn>=0.32.0",
+    "prometheus-client>=0.21.0",
+    "httpx>=0.28.0",
+    "pydantic>=2.10.0",
+    "locust>=2.32.0",
+    "numpy>=1.26.0",
+    "pyyaml>=6.0.2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "ruff>=0.8.0",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"

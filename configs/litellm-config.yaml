@@ -1,0 +1,30 @@
+model_list:
+  - model_name: meta-llama/Llama-3.1-8B-Instruct
+    litellm_params:
+      model: openai/meta-llama/Llama-3.1-8B-Instruct
+      api_base: http://vllm-engine.serving.svc.cluster.local:8000/v1
+      api_key: "none"
+      rpm: 1000
+      tpm: 500000
+
+  - model_name: llama-3.1-8b-instruct
+    litellm_params:
+      model: openai/meta-llama/Llama-3.1-8B-Instruct
+      api_base: http://vllm-engine.serving.svc.cluster.local:8000/v1
+      api_key: "none"
+
+litellm_settings:
+  drop_params: true
+  set_verbose: false
+  telemetry: false
+  cache: true
+  cache_type: "local"  # Local in-memory cache for local-first testing; switch to redis for cloud
+  cache_params:
+    ttl: 3600
+  callbacks:
+    - "prometheus"
+
+router_settings:
+  routing_strategy: "latency-based-routing"
+  num_retries: 2
+  timeout: 30

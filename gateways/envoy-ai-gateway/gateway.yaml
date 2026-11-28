@@ -1,0 +1,46 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: envoy-ai-gateway-class
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: llm-ai-gateway
+  namespace: serving
+spec:
+  gatewayClassName: envoy-ai-gateway-class
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 8080
+      allowedRoutes:
+        namespaces:
+          from: Same
+---
+apiVersion: aigateway.envoyproxy.io/v1alpha1
+kind: AIGatewayRoute
+metadata:
+  name: llama-serving-route
+  namespace: serving
+spec:
+  parentRefs:
+    - name: llm-ai-gateway
+      kind: Gateway
+  schema:
+    name: OpenAI
+  rules:
+    - matches:
+        - headers:
+            - type: Exact
+              name: x-ai-eg-model
+              value: meta-llama/Llama-3.1-8B-Instruct
+      backendRefs:
+        - name: vllm-ai-backend
+          weight: 80
+        - name: sglang-ai-backend
+          weight: 20
+      timeouts:
+        request: 120s

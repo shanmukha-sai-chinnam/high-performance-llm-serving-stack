@@ -1,0 +1,45 @@
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: sglang-engine-scaler
+  namespace: serving
+  labels:
+    app.kubernetes.io/name: sglang-engine-scaler
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: sglang-engine
+  minReplicaCount: 1
+  maxReplicaCount: 8
+  cooldownPeriod: 300
+  pollingInterval: 10
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0
+          policies:
+            - type: Percent
+              value: 100
+              periodSeconds: 15
+        scaleDown:
+          stabilizationWindowSeconds: 300
+          policies:
+            - type: Percent
+              value: 25
+              periodSeconds: 60
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus-kube-prometheus-prometheus.telemetry.svc.cluster.local:9090
+        metricName: sglang_num_queue_reqs
+        threshold: "6"
+        query: sum(sglang:num_queue_reqs{namespace="serving"})
+
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus-kube-prometheus-prometheus.telemetry.svc.cluster.local:9090
+        metricName: sglang_token_usage
+        threshold: "0.85"
+        query: avg(sglang:token_usage{namespace="serving"})

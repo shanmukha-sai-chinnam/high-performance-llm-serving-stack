@@ -1,0 +1,36 @@
+# PagedAttention, vLLM V1 / Model Runner V2, SGLang HiCache, and Speculative Tuning
+kv_cache:
+  # vLLM V1 + Model Runner V2 (GPU-native persistent batching & async scheduling)
+  vllm_use_v1: true
+  vllm_use_v2_model_runner: true
+
+  # Block size determines physical GPU KV memory allocation granularity (16 or 32 tokens)
+  block_size: 16
+  kv_cache_dtype: "fp8"
+
+  # Fraction of available GPU memory reserved for KV Cache after model weights are loaded
+  gpu_memory_utilization: 0.90
+
+  # Automatic chunked prefill splits large prompts into chunks to interleave prefill with decode steps
+  enable_chunked_prefill: true
+  max_num_batched_tokens: 2048
+
+  # Prefix caching for shared system prompts (vLLM Automatic Prefix Caching / SGLang RadixAttention)
+  enable_prefix_caching: true
+
+  # SGLang HiCache offloads cold RadixAttention KV blocks from GPU HBM -> Host DRAM -> NVMe/3FS
+  sglang_hicache:
+    enabled: true
+    hicache_ratio: 0.5
+    storage_backend: "file"
+
+  # vLLM V1 EAGLE-3 speculative decoding (--speculative-config) for TPOT reduction
+  speculative_decoding:
+    enabled: true
+    method: "eagle3"
+    draft_model: "yuhuili/EAGLE3-LLaMA3.1-Instruct-8B"
+    num_speculative_tokens: 5
+
+  # Zero-overhead constrained JSON/grammar decoding backend
+  structured_outputs:
+    backend: "xgrammar"

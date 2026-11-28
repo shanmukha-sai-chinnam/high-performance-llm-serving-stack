@@ -1,0 +1,55 @@
+# Comprehensive Quantization & Kernel Matrix for LLM Inference
+# Evaluated for Llama-3.1-8B-Instruct and Llama-3.1-70B-Instruct
+
+formats:
+  fp16_bf16:
+    bits_per_weight: 16
+    vram_weights_8b_gb: 16.06
+    vram_weights_70b_gb: 141.1
+    hardware_support: "Volta, Turing, Ampere, Ada, Hopper, Blackwell"
+    kernel: "cuBLAS / CUTLASS BF16 GEMM"
+    mmlu_accuracy_delta: "0.00% (Baseline)"
+    use_case: "Reference accuracy baseline and training"
+
+  fp8_e4m3:
+    bits_per_weight: 8
+    vram_weights_8b_gb: 8.03
+    vram_weights_70b_gb: 70.5
+    hardware_support: "Ada Lovelace (L40S/4090), Hopper (H100/H200), Blackwell (Compute >= 8.9)"
+    kernel: "FP8 Tensor Core W8A8 (CUTLASS / FlashInfer)"
+    throughput_gain_vs_bf16: "1.8x - 2.3x"
+    mmlu_accuracy_delta: "-0.1% to -0.3%"
+    vllm_flags: ["--quantization", "fp8", "--kv-cache-dtype", "fp8"]
+
+  nvfp4:
+    bits_per_weight: 4.25 # 4-bit FP4 values + E4M3 microscaling block factor per 16 values
+    block_size: 16
+    vram_weights_8b_gb: 4.25
+    vram_weights_70b_gb: 37.4
+    hardware_support: "NVIDIA Blackwell (B200 / GB200 / SM100)"
+    kernel: "2nd-Gen Transformer Engine / FlashInfer NVFP4 GEMM"
+    throughput_gain_vs_bf16: "2.8x - 3.6x (single-B200 70B serving)"
+    mmlu_accuracy_delta: "-0.2% to -0.5%"
+    vllm_flags: ["--quantization", "modelopt_fp4", "--kv-cache-dtype", "fp8"]
+
+  awq_int4:
+    bits_per_weight: 4
+    group_size: 128
+    vram_weights_8b_gb: 4.55
+    vram_weights_70b_gb: 39.8
+    hardware_support: "Turing, Ampere (A100/A10G), Ada, Hopper"
+    kernel: "Marlin W4A16 fused dequantization GEMV"
+    throughput_gain_vs_bf16: "1.6x - 2.1x (memory-bandwidth bound decode)"
+    mmlu_accuracy_delta: "-0.5% to -1.1%"
+    vllm_flags: ["--quantization", "awq_marlin"]
+
+  gptq_int4:
+    bits_per_weight: 4
+    group_size: 128
+    vram_weights_8b_gb: 4.50
+    vram_weights_70b_gb: 39.5
+    hardware_support: "Ampere, Ada, Hopper"
+    kernel: "Marlin W4A16 / ExLlamaV2"
+    throughput_gain_vs_bf16: "1.5x - 2.0x"
+    mmlu_accuracy_delta: "-0.6% to -1.4%"
+    vllm_flags: ["--quantization", "gptq_marlin"]

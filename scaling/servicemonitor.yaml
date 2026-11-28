@@ -1,0 +1,61 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: llm-serving-engines
+  namespace: serving
+  labels:
+    release: prometheus
+spec:
+  namespaceSelector:
+    matchNames:
+      - serving
+  selector:
+    matchExpressions:
+      - key: engine
+        operator: In
+        values:
+          - vllm
+          - sglang
+          - trtllm-serve
+  endpoints:
+    - port: http
+      interval: 5s
+      path: /metrics
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: triton-trtllm-engine
+  namespace: serving
+  labels:
+    release: prometheus
+spec:
+  namespaceSelector:
+    matchNames:
+      - serving
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: triton-trtllm-engine
+  endpoints:
+    - port: metrics
+      interval: 5s
+      path: /metrics
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: llm-d-epp-router
+  namespace: serving
+  labels:
+    release: prometheus
+spec:
+  namespaceSelector:
+    matchNames:
+      - serving
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: llm-d-epp
+  endpoints:
+    - port: metrics
+      interval: 5s
+      path: /metrics
